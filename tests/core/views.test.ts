@@ -99,6 +99,23 @@ describe('views', () => {
     }
   });
 
+  it('starts with the chat when the first view is not a view', () => {
+    const firstView = 'from an old cookie' as 'chat';
+    const { bridge } = setUp({ firstView });
+    expect(bridge.views.get().view).toBe('chat');
+    expect(bridge.views.region('chat').shape).toBe('full');
+  });
+
+  it('keeps a view that was picked before it started, over the remembered one', () => {
+    screen(false);
+    const storage = memory({ view: 'chat', withPage: 'split' });
+    const { views } = setUp({ storage }).bridge;
+    views.setView('page');
+    views.start();
+    expect(views.get().view).toBe('page');
+    expect(storage.getItem('askorclick')).toBe('{"view":"page","withPage":"page"}');
+  });
+
   it('works when the storage throws', () => {
     screen(false);
     const blocked = () => {

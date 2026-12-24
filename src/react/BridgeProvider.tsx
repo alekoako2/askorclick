@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { type Bridge, type BridgeOptions, createBridge } from '../core/bridge.js';
 import type { App } from '../core/define.js';
+import { useDrawnEffect } from './useDrawnEffect.js';
 
 const BridgeContext = createContext<Bridge | null>(null);
 
@@ -23,7 +24,7 @@ export function BridgeProvider({ app, children, ...options }: BridgeProviderProp
   useEffect(() => {
     latest.current = options;
   });
-  useEffect(() => bridge.start(), [bridge]);
+  useDrawnEffect(() => bridge.start(), [bridge]);
   return <BridgeContext.Provider value={bridge}>{children}</BridgeContext.Provider>;
 }
 

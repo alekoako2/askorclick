@@ -2,13 +2,12 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type RefCallback,
-  useEffect,
-  useLayoutEffect,
   useMemo,
   useSyncExternalStore,
 } from 'react';
 import type { Region, Shape, View } from '../core/views.js';
 import { useBridge } from './BridgeProvider.js';
+import { useDrawnEffect } from './useDrawnEffect.js';
 
 /** Goes on a region's element. The app's CSS reads the data attributes. */
 export type RegionProps = {
@@ -62,9 +61,6 @@ const STEPS: Record<string, 1 | -1> = {
 
 /** Hides an element even where the app's CSS sets its display. */
 const HIDDEN: CSSProperties = { display: 'none' };
-
-/** A layout effect in the browser, and nothing on a server, which would warn about it. */
-const useDrawnEffect = typeof document === 'undefined' ? useEffect : useLayoutEffect;
 
 /** Moves to the next option with the arrow keys and picks it, as a radio group does. */
 function moveThroughOptions(event: KeyboardEvent<HTMLElement>): void {

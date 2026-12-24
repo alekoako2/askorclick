@@ -76,15 +76,18 @@ function browserStorage(): ViewStorage | null {
 
 /** Makes the views. Nothing touches the browser before `start`. */
 export function createViews({
-  firstView = 'chat',
+  firstView: givenView,
   chatOnPage = 'strip',
   narrow: narrowQuery = '(max-width: 767px)',
   storage: givenStorage,
   storageKey = 'askorclick',
 }: ViewOptions): Views {
+  const firstView: View = isView(givenView) ? givenView : 'chat';
   let chosen: View = firstView;
   let withPage: Exclude<View, 'chat'> = firstView === 'page' ? 'page' : 'split';
   let storage: ViewStorage | null = null;
+  /** Whether a view was picked already, which counts more than a remembered one. */
+  let picked = false;
   let focusNext: Region | null = null;
   const elements = new Map<Region, HTMLElement>();
   const first: ViewState = { view: firstView, narrow: false };
@@ -113,12 +116,17 @@ export function createViews({
     const { narrow } = state.get();
     if (view !== 'chat' && !(narrow && view === 'page')) withPage = view;
     chosen = view === 'chat' ? 'chat' : withPage;
+    picked = true;
+    keep();
+    apply(narrow);
+  }
+
+  function keep(): void {
     try {
       storage?.setItem(storageKey, JSON.stringify({ view: chosen, withPage }));
     } catch {
       storage = null;
     }
-    apply(narrow);
   }
 
   function remember(): void {
@@ -153,7 +161,8 @@ export function createViews({
     },
     start: () => {
       storage = givenStorage === undefined ? browserStorage() : givenStorage;
-      remember();
+      if (picked) keep();
+      else remember();
       const query = narrowQuery === false ? null : globalThis.matchMedia?.(narrowQuery);
       const follow = () => apply(query?.matches ?? false);
       follow();

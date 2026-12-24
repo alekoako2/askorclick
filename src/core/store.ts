@@ -5,6 +5,12 @@ export type Readable<Value> = {
   subscribe: (listener: () => void) => () => void;
 };
 
+/** Reports an error the way an uncaught one is, without stopping a server for it. */
+function reportBroken(error: unknown): void {
+  if (typeof reportError === 'function') reportError(error);
+  else console.error(error);
+}
+
 /** Calls every listener, and one that throws does not stop the others. */
 export function callAll<Args extends unknown[]>(
   listeners: Iterable<(...args: Args) => void>,
@@ -14,9 +20,7 @@ export function callAll<Args extends unknown[]>(
     try {
       listener(...args);
     } catch (error) {
-      queueMicrotask(() => {
-        throw error;
-      });
+      reportBroken(error);
     }
   }
 }

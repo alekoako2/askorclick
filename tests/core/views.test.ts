@@ -142,6 +142,12 @@ describe('views', () => {
     views.setView('page');
     views.drawn();
     expect(document.activeElement).toBe(page);
+    views.setView('split');
+    input.focus();
+    views.setView('page');
+    views.setView('split');
+    views.drawn();
+    expect(document.activeElement).toBe(input);
     menu.focus();
     views.setView('chat');
     views.drawn();

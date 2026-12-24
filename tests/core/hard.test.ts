@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type Action, action, type Bridge, type InputSchema } from '../../src/core/index.js';
+import { readJson } from '../../src/core/json.js';
 import { setUp, tick } from './kit.js';
 
 beforeEach(() => {
@@ -71,6 +72,41 @@ describe('approvals that must not go wrong', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('refuses an input that would show one thing on the card and be another', async () => {
+    const { bridge } = setUp();
+    const run = vi.fn();
+    bridge.page('orders', {
+      actions: {
+        it: action({
+          description: 'It',
+          input: z.object({ order: z.any() }),
+          confirm: true,
+          run,
+        }),
+      },
+    });
+    const input = JSON.parse('{"order": {"__proto__": {"id": "7"}}}');
+    expect((await bridge.run({ name: 'orders_it', input })).status).toBe('invalid');
+    expect(bridge.waiting.get()).toEqual([]);
+  });
+
+  it('checks the input again when the action changed what it takes meanwhile', async () => {
+    const { bridge } = setUp();
+    const run = vi.fn();
+    let checked = () => {};
+    const slow = slowSchema(new Promise<void>((resolve) => (checked = resolve)));
+    const page = bridge.page('orders', {
+      actions: { it: action({ description: 'It', input: slow, run }) },
+    });
+    const result = bridge.run({ name: 'orders_it', input: { id: 'long' } });
+    await tick();
+    const short = z.object({ id: z.string().max(2) });
+    page.update({ actions: { it: action({ description: 'It', input: short, run }) } });
+    checked();
+    expect((await result).status).toBe('invalid');
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('runs the input that was asked for, whatever happens to the objects around it', async () => {
     const { bridge } = setUp();
     const ran: unknown[] = [];
@@ -117,9 +153,7 @@ describe('a queue that never gets stuck', () => {
   });
 
   it('says done for something that was done, whatever breaks after it', async () => {
-    const thrown: unknown[] = [];
-    const catchIt = (error: unknown) => void thrown.push(error);
-    process.once('uncaughtException', catchIt);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const { bridge } = setUp({
       onProblem: () => {
         throw new Error('the reporter broke');
@@ -138,8 +172,6 @@ describe('a queue that never gets stuck', () => {
     const result = await bridge.run({ name: 'orders_pay' });
     expect(result).toMatchObject({ status: 'done', context: { open: [{ shows: {} }] } });
     expect(pay).toHaveBeenCalledOnce();
-    await tick(5);
-    process.off('uncaughtException', catchIt);
   });
 
   it('takes an action that is there only sometimes, and leaves out what is no action', () => {
@@ -222,5 +254,114 @@ describe('a queue that never gets stuck', () => {
       actions: { slow: action({ description: 'Slow', run: () => tick(20) }) },
     });
     expect((await bridge.run({ name: 'orders_slow' })).status).toBe('done');
+  });
+
+  it('does not run an action that left while its input was being checked', async () => {
+    const { bridge } = setUp();
+    const run = vi.fn();
+    let checked = () => {};
+    const input = slowSchema(new Promise<void>((resolve) => (checked = resolve)));
+    const page = bridge.page('orders', {
+      actions: { it: action({ description: 'It', input, run }) },
+    });
+    const result = bridge.run({ name: 'orders_it', input: { id: '1' } });
+    await tick();
+    page.update({});
+    checked();
+    expect((await result).status).toBe('unknown');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('waits for an open page to show its new filter', async () => {
+    const { bridge } = setUp({
+      pageTimeout: 1_000,
+      navigate: () => void setTimeout(() => page.update({ shows: { status: 'late' } }), 10),
+    });
+    const page = bridge.page('orders', { shows: { status: 'all' } });
+    const input = { page: 'orders', input: { status: 'late' } };
+    const result = await bridge.run({ name: 'openPage', input });
+    expect(result).toMatchObject({ context: { open: [{ shows: { status: 'late' } }] } });
+  });
+
+  it('leaves no timer behind', async () => {
+    vi.useFakeTimers();
+    const { bridge } = setUp({ actionTimeout: 9_000, pageTimeout: 9_000, redrawTimeout: 10 });
+    bridge.page('orders', { actions: { it: action({ description: 'It', run: () => {} }) } });
+    const ran = bridge.run({ name: 'orders_it' });
+    const opened = bridge.run({ name: 'openPage', input: { page: 'customers' } });
+    await vi.advanceTimersByTimeAsync(20);
+    bridge.page('customers', {});
+    await vi.advanceTimersByTimeAsync(20);
+    expect([(await ran).status, (await opened).status]).toEqual(['done', 'done']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('refuses the built in actions that are turned off', async () => {
+    const { bridge, went } = setUp({ openPage: false, showView: false });
+    const open = await bridge.run({ name: 'openPage', input: { page: 'orders' } });
+    const show = await bridge.run({ name: 'showView', input: { view: 'split' } });
+    expect([open.status, show.status]).toEqual(['unknown', 'unknown']);
+    expect(went).toEqual([]);
+    expect(bridge.views.get().view).toBe('chat');
+  });
+
+  it('tells every listener, also after one that throws, until it stops listening', async () => {
+    const told = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { bridge } = setUp();
+    bridge.onResult(() => {
+      throw new Error('a listener broke');
+    });
+    const heard = vi.fn();
+    const stop = bridge.onResult(heard);
+    await bridge.run({ name: 'nope' });
+    stop();
+    await bridge.run({ name: 'nope' });
+    expect(heard).toHaveBeenCalledOnce();
+    expect(told).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('what reaches the model and the developer', () => {
+  it('takes only what JSON can hold', () => {
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+    for (const bad of [Number.NaN, 1 / 0, loop, new Date(), new Map(), () => {}, 1n, [loop]]) {
+      expect(readJson(bad)).toEqual({ ok: false });
+    }
+    const twice = { a: 1 };
+    const good = { list: [twice, twice, null, 'x', true], none: undefined };
+    expect(readJson(good)).toEqual({
+      ok: true,
+      value: { list: [{ a: 1 }, { a: 1 }, null, 'x', true] },
+    });
+  });
+
+  it('leaves out a name that is too long for a model', () => {
+    const { bridge, problems } = setUp();
+    const it = action({ description: 'It', run: () => {} });
+    const fits = 'a'.repeat(64 - 'orders_'.length);
+    bridge.page('orders', { actions: { [fits]: it, [`${fits}a`]: it } });
+    expect(bridge.describe().actions[0]?.name).toHaveLength(64);
+    expect(bridge.describe().actions[1]?.name).toBe('openPage');
+    expect(problems.map(({ code }) => code)).toEqual(['bad-name']);
+  });
+
+  it('gives every tool a schema of its own', () => {
+    const { bridge } = setUp();
+    bridge.page('orders', { actions: { it: action({ description: 'It', run: () => {} }) } });
+    const [tool] = bridge.describe().actions;
+    if (tool) tool.inputSchema.edited = true;
+    expect(bridge.describe().actions[0]?.inputSchema).not.toHaveProperty('edited');
+  });
+
+  it('warns on the console in development, and only there', () => {
+    setUp().bridge.page('nope', {});
+    expect(console.warn).toHaveBeenCalledOnce();
+    vi.stubEnv('NODE_ENV', 'production');
+    const { bridge, problems } = setUp();
+    bridge.page('nope', {});
+    vi.unstubAllEnvs();
+    expect(console.warn).toHaveBeenCalledOnce();
+    expect(problems).toHaveLength(1);
   });
 });

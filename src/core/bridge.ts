@@ -133,6 +133,9 @@ const REDRAW = 100;
 /** The same for a page that was open already, which may load something for its new input. */
 const REOPEN = 1_000;
 
+/** How often an input is checked again when its page redraws during the check. */
+const MOST_CHECKS = 5;
+
 /** A copy for the card, so nothing done to it reaches the action. */
 function copyOf(value: unknown): unknown {
   try {
@@ -290,6 +293,21 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
     return checked;
   }
 
+  /**
+   * The action as it is after its input was checked, with the input checked by that same
+   * action. A page can redraw during a check, and then the new action checks it again.
+   */
+  async function checkedNow(found: Available, input: unknown) {
+    let { action }: { action: Action | null } = found;
+    for (let time = 0; time < MOST_CHECKS; time += 1) {
+      const checked = await check(action?.input, input);
+      const now = currentAction(found);
+      if (!now || now.input === action?.input) return { action: now, checked };
+      action = now;
+    }
+    throw new ActionError('The page keeps changing. Try again.');
+  }
+
   /** Opens a page the model asked for, and is done once the page is there. */
   async function openPage(input: unknown): Promise<Result> {
     const name = 'openPage';
@@ -358,10 +376,9 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
       if (name === 'showView' && options.showView !== false) return showView(call.input);
       const found = pages.available().get(name);
       if (!found) return unknown(name);
-      const checked = await check(found.action.input, call.input);
-      if (!checked.ok) return { status: 'invalid', name, issues: checked.issues };
-      const action = currentAction(found);
+      const { action, checked } = await checkedNow(found, call.input);
       if (!action) return unknown(name);
+      if (!checked.ok) return { status: 'invalid', name, issues: checked.issues };
       if (asksFirst(action, checked.value)) return ask(found, action, checked.value);
       return await perform(found, action, checked.value);
     } catch (error) {

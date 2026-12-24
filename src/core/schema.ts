@@ -23,9 +23,6 @@ export type Checked = { ok: true; value: unknown } | { ok: false; issues: InputI
 /** The JSON Schema of an object, which is what a model's tool takes. */
 export type ObjectSchema = { [key: string]: Json };
 
-/** What a tool with no input takes. */
-export const NO_INPUT: ObjectSchema = { type: 'object', properties: {} };
-
 /** An issue's path the way people write it, like `lines.0.count`. */
 function pathOf(path: StandardSchemaV1.Issue['path']): string {
   return (path ?? [])
@@ -52,7 +49,7 @@ export async function checkInput(
  * JSON Schema, its library refused, or it is not an object at the top.
  */
 export function describeInput(schema: InputSchema | undefined): ObjectSchema | null {
-  if (!schema) return NO_INPUT;
+  if (!schema) return { type: 'object', properties: {} };
   try {
     const described = schema['~standard'].jsonSchema.input({ target: 'draft-2020-12' });
     const { $schema: _, ...rest } = described;

@@ -100,6 +100,7 @@ export function createViews({
   }
 
   function apply(narrow: boolean): void {
+    focusNext = null;
     const view = chosen === 'split' && narrow ? 'page' : chosen;
     const before = state.get();
     if (before.view === view && before.narrow === narrow) return;

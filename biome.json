@@ -1,0 +1,10 @@
+{
+  "files": { "includes": ["**", "!**/dist", "!**/node_modules", "!**/test-results"] },
+  "formatter": { "indentStyle": "space", "lineWidth": 96 },
+  "javascript": { "formatter": { "quoteStyle": "single" } },
+  "linter": {
+    "rules": {
+      "suspicious": { "noExplicitAny": "off", "noConfusingVoidType": "off" }
+    }
+  }
+}

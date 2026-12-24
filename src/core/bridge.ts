@@ -1,0 +1,416 @@
+import { type Action, ActionError, APP, type App, type Page } from './define.js';
+import { type Json, readJson } from './json.js';
+import { type Problem, problemReporter } from './problems.js';
+import {
+  type Available,
+  type Contribution,
+  type OpenPage,
+  type PageHandle,
+  registrations,
+  stillThere,
+} from './registrations.js';
+import { checkInput, describeInput, type InputIssue, type ObjectSchema } from './schema.js';
+import { callAll, type Readable, store } from './store.js';
+import {
+  createViews,
+  isView,
+  VIEWS,
+  type View,
+  type ViewOptions,
+  type Views,
+} from './views.js';
+
+/** What the model picked: an action's name and what it goes with. */
+export type Call = { name: string; input?: unknown };
+
+/** One action the way a model's tool describes it. */
+export type Tool = {
+  name: string;
+  description: string;
+  inputSchema: ObjectSchema;
+  /** Whether it can wait for a tap before it runs. */
+  confirm: boolean;
+};
+
+/** Everything the chat should know right now, as plain JSON. */
+export type Context = {
+  /** The shape of this object. It changes when the shape does. */
+  version: 1;
+  view: View;
+  /** The pages on the screen and what they show. */
+  open: OpenPage[];
+  /** What the model can ask for. */
+  actions: Tool[];
+  /** The pages openPage can open. */
+  pages: { id: string; description: string; inputSchema: ObjectSchema }[];
+};
+
+/** How a call ended, as plain JSON for the model. The messages are for the model too. */
+export type Result =
+  | { status: 'done'; name: string; value?: Json; context: Context }
+  | { status: 'waiting'; name: string; id: string }
+  | { status: 'declined'; name: string; id: string }
+  | { status: 'invalid'; name: string; issues: InputIssue[] }
+  | { status: 'unknown'; name: string; available: string[] }
+  | { status: 'gone'; name: string; id: string }
+  | { status: 'failed'; name: string; message: string };
+
+/** An action that waits for the person, for the app to draw its card from. */
+export type Waiting = {
+  id: string;
+  /** The name the model used, like `orders_cancelOrder`. */
+  name: string;
+  /** Its page, or `app` for an action of no page. */
+  page: string;
+  /** Its name on that page. */
+  action: string;
+  description: string;
+  /** The checked input, which is exactly what it runs with. */
+  input: unknown;
+};
+
+/** How a bridge behaves. Only `navigate` is needed. */
+export type BridgeOptions = ViewOptions & {
+  /** Goes to a page's url with the app's own router. */
+  navigate: (url: string) => unknown;
+  /** Hears every mistake in how the app describes itself. */
+  onProblem?: ((problem: Problem) => void) | undefined;
+  /** False takes openPage away from the model. */
+  openPage?: boolean | undefined;
+  /** False takes showView away from the model. */
+  showView?: boolean | undefined;
+  /** How long a page has to open, in milliseconds. */
+  pageTimeout?: number | undefined;
+  /** How long an action has, in milliseconds. */
+  actionTimeout?: number | undefined;
+  /** How long to wait for a redraw after an action, in milliseconds. */
+  redrawTimeout?: number | undefined;
+};
+
+/** Connects the pages on the screen with the chat. */
+export type Bridge = {
+  /** What the chat should know now. Send it with the person's message. */
+  describe: () => Context;
+  /** Runs what the model picked, after the calls before it. It never throws. */
+  run: (call: Call) => Promise<Result>;
+  /** Adds a component to its page. */
+  page: (id: string, contribution: Contribution) => PageHandle;
+  /** Adds actions that belong to no page. */
+  appActions: (actions: Record<string, Action>) => PageHandle;
+  /** What waits for a tap. */
+  waiting: Readable<readonly Waiting[]> & {
+    approve: (id: string) => Promise<Result>;
+    decline: (id: string) => Promise<Result>;
+  };
+  views: Views;
+  /** Hears how every call ended, also the ones that waited for a tap. */
+  onResult: (listener: (result: Result) => void) => () => void;
+  /** Starts following the browser, until the returned stop. */
+  start: () => () => void;
+};
+
+/** An approval that waits, with the action exactly as it was when the chat asked. */
+type Asked = { found: Available; action: Action; value: unknown };
+
+const PAGE_TIMEOUT = 5_000;
+const ACTION_TIMEOUT = 30_000;
+
+/** How long a redraw can take before nothing is taken to have changed. */
+const REDRAW = 100;
+
+/** The same for a page that was open already, which may load something for its new input. */
+const REOPEN = 1_000;
+
+/** A time limit that ran out. */
+const LATE = Symbol('late');
+
+/** Gives what the work gives, or LATE after `ms`. */
+function within<Value>(ms: number, work: Promise<Value>): Promise<Value | typeof LATE> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(LATE), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+/** Runs tasks one at a time, in the order they came. */
+function oneAtATime() {
+  let last: Promise<unknown> = Promise.resolve();
+  return <Value>(task: () => Promise<Value>): Promise<Value> => {
+    const turn = last.then(task);
+    last = turn.catch(() => {});
+    return turn;
+  };
+}
+
+/** Makes the bridge of one app. Outside of a framework, call `start` once in the browser. */
+export function createBridge(app: App, options: BridgeOptions): Bridge {
+  const {
+    pageTimeout = PAGE_TIMEOUT,
+    actionTimeout = ACTION_TIMEOUT,
+    redrawTimeout = REDRAW,
+  } = options;
+  const report = problemReporter((problem) => options.onProblem?.(problem));
+  const pages = registrations(app, report);
+  const views = createViews(options);
+  const enqueue = oneAtATime();
+  const waiting = store<readonly Waiting[]>([]);
+  const asked = new Map<string, Asked>();
+  const decided = new Map<string, Promise<Result>>();
+  const listeners = new Set<(result: Result) => void>();
+  let asks = 0;
+
+  /** Tells the listeners how a call ended. One that waits for a tap has not ended. */
+  function ended(result: Result): Result {
+    if (result.status !== 'waiting') callAll(listeners, result);
+    return result;
+  }
+
+  /** The pages the model can open, without the ones that can not be described. */
+  function openable(): Context['pages'] {
+    if (options.openPage === false) return [];
+    return Object.entries(app.pages).flatMap(([id, page]) => {
+      const inputSchema = describeInput(page.input);
+      if (inputSchema) return [{ id, description: page.description, inputSchema }];
+      report({
+        code: 'bad-schema',
+        page: id,
+        message: `The input of the page "${id}" can not be described to a model. It has to be an object, from a schema library with Standard JSON Schema.`,
+      });
+      return [];
+    });
+  }
+
+  function describe(): Context {
+    const canOpen = openable();
+    const actions: Tool[] = [...pages.available().values()].map(
+      ({ name, action, inputSchema }) => ({
+        name,
+        description: action.description,
+        inputSchema,
+        confirm: Boolean(action.confirm),
+      }),
+    );
+    if (canOpen.length > 0) {
+      actions.push({
+        name: 'openPage',
+        description: 'Open a page of the app. `pages` says what each one is and its input.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            page: { type: 'string', enum: canOpen.map(({ id }) => id) },
+            input: { type: 'object' },
+          },
+          required: ['page'],
+        },
+        confirm: false,
+      });
+    }
+    if (options.showView !== false) {
+      actions.push({
+        name: 'showView',
+        description: 'Show the chat alone, the page alone, or both side by side.',
+        inputSchema: {
+          type: 'object',
+          properties: { view: { type: 'string', enum: [...VIEWS] } },
+          required: ['view'],
+        },
+        confirm: false,
+      });
+    }
+    return {
+      version: 1,
+      view: views.get().view,
+      open: pages.openPages(),
+      actions,
+      pages: canOpen,
+    };
+  }
+
+  function failed(name: string, error: unknown): Result {
+    const message =
+      error instanceof ActionError ? error.message : 'Something went wrong in the app.';
+    return { status: 'failed', name, message };
+  }
+
+  function invalid(name: string, path: string, message: string): Result {
+    return { status: 'invalid', name, issues: [{ path, message }] };
+  }
+
+  /** Runs one action, waits until the page has redrawn, and says how it went. */
+  async function perform(
+    name: string,
+    page: string,
+    key: string,
+    action: Action,
+    value: unknown,
+  ): Promise<Result> {
+    const stop = new AbortController();
+    try {
+      const work = (async () => action.run(value, { signal: stop.signal }))();
+      const returned = await within(actionTimeout, work);
+      if (returned === LATE) {
+        stop.abort();
+        return failed(name, new ActionError('It is taking too long, and may still finish.'));
+      }
+      const before = pages.changes();
+      await pages.waitFor(() => pages.changes() > before, redrawTimeout);
+      if (returned === undefined) return { status: 'done', name, context: describe() };
+      const read = readJson(returned);
+      if (read.ok) return { status: 'done', name, value: read.value, context: describe() };
+      report({
+        code: 'not-json',
+        page,
+        name: `${key} returned`,
+        message: `What "${key}" on "${page}" returned is not plain JSON, so the chat does not get it.`,
+      });
+      return { status: 'done', name, context: describe() };
+    } catch (error) {
+      return failed(name, error);
+    }
+  }
+
+  /** Opens a page the model asked for, and is done once the page is there. */
+  async function openPage(input: unknown): Promise<Result> {
+    const name = 'openPage';
+    const { page: id, input: pageInput } = (input ?? {}) as { page?: unknown; input?: unknown };
+    const ids = openable().map((page) => page.id);
+    if (typeof id !== 'string' || !ids.includes(id)) {
+      return invalid(name, 'page', `Use one of: ${ids.join(', ')}.`);
+    }
+    const page = app.pages[id] as Page;
+    const checked = await checkInput(page.input, pageInput);
+    if (!checked.ok) {
+      const issues = checked.issues.map(({ path, message }) => ({
+        path: path ? `input.${path}` : 'input',
+        message,
+      }));
+      return { status: 'invalid', name, issues };
+    }
+    const wasOpen = pages.isOpen(id);
+    const before = pages.changes();
+    const went = await within(
+      pageTimeout,
+      (async () => options.navigate(page.url(checked.value)))(),
+    );
+    views.showPage();
+    if (went !== LATE) {
+      if (wasOpen) {
+        await pages.waitFor(() => pages.changes() > before, Math.min(REOPEN, pageTimeout));
+      }
+      if (await pages.waitFor(() => pages.isOpen(id), pageTimeout)) {
+        return { status: 'done', name, context: describe() };
+      }
+    }
+    return failed(name, new ActionError(`The page "${id}" did not open in time.`));
+  }
+
+  /** Shows a view the model asked for. */
+  function showView(input: unknown): Result {
+    const { view } = (input ?? {}) as { view?: unknown };
+    if (!isView(view)) return invalid('showView', 'view', `Use one of: ${VIEWS.join(', ')}.`);
+    views.setView(view);
+    return { status: 'done', name: 'showView', context: describe() };
+  }
+
+  /** Whether an action waits for a tap. When its own check breaks, it does. */
+  function asksFirst(action: Action, value: unknown): boolean {
+    if (typeof action.confirm !== 'function') return action.confirm === true;
+    try {
+      return action.confirm(value) !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Puts an action before the person, who approves it exactly as it is now. */
+  function ask(found: Available, value: unknown): Result {
+    asks += 1;
+    const id = String(asks);
+    const { name, page, key, action } = found;
+    asked.set(id, { found, action, value });
+    waiting.set([
+      ...waiting.get(),
+      { id, name, page, action: key, description: action.description, input: value },
+    ]);
+    return { status: 'waiting', name, id };
+  }
+
+  async function execute(call: Call): Promise<Result> {
+    const name = typeof call?.name === 'string' ? call.name : '';
+    try {
+      if (name === 'openPage' && openable().length > 0) return await openPage(call.input);
+      if (name === 'showView' && options.showView !== false) return showView(call.input);
+      const found = pages.available().get(name);
+      if (!found) return unknown(name);
+      const checked = await checkInput(found.action.input, call.input);
+      if (!checked.ok) return { status: 'invalid', name, issues: checked.issues };
+      if (!stillThere(found)) return unknown(name);
+      if (asksFirst(found.action, checked.value)) return ask(found, checked.value);
+      return await perform(name, found.page, found.key, found.action, checked.value);
+    } catch (error) {
+      return failed(name, error);
+    }
+  }
+
+  function unknown(name: string): Result {
+    return { status: 'unknown', name, available: describe().actions.map((tool) => tool.name) };
+  }
+
+  /** Takes a waiting action off the list, for whoever decides it first. */
+  function take(id: string): Asked | null {
+    const found = asked.get(id) ?? null;
+    asked.delete(id);
+    if (found) waiting.set(waiting.get().filter((one) => one.id !== id));
+    return found;
+  }
+
+  /** Decides a waiting action once. A second tap gets the same answer. */
+  function decide(id: string, how: (one: Asked) => Promise<Result>): Promise<Result> {
+    const already = decided.get(id);
+    if (already) return already;
+    const one = take(id);
+    if (!one) return Promise.resolve({ status: 'gone', name: '', id });
+    const result = how(one).then(ended);
+    decided.set(id, result);
+    return result;
+  }
+
+  function gone(id: string, { found }: Asked): Result {
+    return { status: 'gone', name: found.name, id };
+  }
+
+  pages.onChange(() => {
+    for (const [id, one] of [...asked]) {
+      if (!stillThere(one.found)) decide(id, async () => gone(id, one));
+    }
+  });
+
+  return {
+    describe,
+    run: (call) => enqueue(() => execute(call)).then(ended),
+    page: (id, contribution) => pages.add(id, contribution),
+    appActions: (actions) => pages.add(APP, { actions }),
+    waiting: {
+      get: waiting.get,
+      subscribe: waiting.subscribe,
+      approve: (id) =>
+        decide(id, (one) =>
+          enqueue(async () => {
+            const { found, action, value } = one;
+            if (!stillThere(found)) return gone(id, one);
+            return perform(found.name, found.page, found.key, action, value);
+          }),
+        ),
+      decline: (id) =>
+        decide(id, async ({ found }) => ({ status: 'declined', name: found.name, id })),
+    },
+    views,
+    onResult: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    start: views.start,
+  };
+}

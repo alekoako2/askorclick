@@ -1,0 +1,9 @@
+{
+  "name": "askorclick-react18",
+  "private": true,
+  "description": "React 18, for running the React tests on it too.",
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

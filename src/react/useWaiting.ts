@@ -1,5 +1,3 @@
-'use client';
-
 import { useSyncExternalStore } from 'react';
 import type { Bridge, Waiting } from '../core/bridge.js';
 import { useBridge } from './BridgeProvider.js';

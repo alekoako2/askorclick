@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useMemo, useRef } from 'react';
 import { type Action, APP } from '../core/define.js';
 import type { Contribution, PageHandle } from '../core/registrations.js';

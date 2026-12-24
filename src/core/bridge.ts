@@ -45,15 +45,18 @@ export type Context = {
   pages: { id: string; description: string; inputSchema: ObjectSchema }[];
 };
 
-/** How a call ended, as plain JSON for the model. The messages are for the model too. */
+/**
+ * How a call ended, as plain JSON for the model. The messages are for the model too. A result
+ * with an `id` is about the action that waited under that id.
+ */
 export type Result =
-  | { status: 'done'; name: string; value?: Json; context: Context }
+  | { status: 'done'; name: string; id?: string; value?: Json; context: Context }
   | { status: 'waiting'; name: string; id: string }
   | { status: 'declined'; name: string; id: string }
   | { status: 'invalid'; name: string; issues: InputIssue[] }
   | { status: 'unknown'; name: string; available: string[] }
   | { status: 'gone'; name: string; id: string }
-  | { status: 'failed'; name: string; message: string };
+  | { status: 'failed'; name: string; id?: string; message: string };
 
 /** An action that waits for the person, for the app to draw its card from. */
 export type Waiting = {
@@ -398,7 +401,8 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
           enqueue(async () => {
             const { found, action, value } = one;
             if (!stillThere(found)) return gone(id, one);
-            return perform(found.name, found.page, found.key, action, value);
+            const result = await perform(found.name, found.page, found.key, action, value);
+            return { ...result, id } as Result;
           }),
         ),
       decline: (id) =>

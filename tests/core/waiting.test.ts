@@ -60,7 +60,7 @@ describe('asking first', () => {
       bridge.waiting.approve('1'),
     ]);
     const later = await bridge.waiting.decline('1');
-    expect(first).toMatchObject({ status: 'done', name: 'orders_cancel' });
+    expect(first).toMatchObject({ status: 'done', name: 'orders_cancel', id: '1' });
     expect(second).toBe(first);
     expect(later).toBe(first);
     expect(cancelled).toEqual(['7']);

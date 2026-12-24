@@ -1,5 +1,3 @@
-'use client';
-
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { type Bridge, type BridgeOptions, createBridge } from '../core/bridge.js';
 import type { App } from '../core/define.js';

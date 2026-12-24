@@ -44,7 +44,7 @@
     "lint": "biome check .",
     "test": "vitest run",
     "size": "node scripts/size.mjs",
-    "check": "pnpm lint && pnpm types && pnpm test && pnpm build && pnpm size",
+    "check": "pnpm lint && pnpm build && pnpm types && pnpm test && pnpm size",
     "examples": "pnpm build && vite examples",
     "examples:build": "vite build examples",
     "test:browser": "pnpm build && pnpm examples:build && playwright test"
@@ -78,5 +78,6 @@
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "zod": "^4.6.7"
-  }
+  },
+  "packageManager": "pnpm@10.28.2"
 }

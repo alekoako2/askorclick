@@ -1,4 +1,4 @@
-import { StrictMode, useState } from 'react';
+import { StrictMode, useEffect, useState } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -142,6 +142,46 @@ describe('usePage', () => {
     await draw(<Page />);
     one('button').click();
     expect(caught).toEqual(new Error('on the button'));
+  });
+
+  it('gives a button only for the actions that are there, and types them that way', async () => {
+    const run = vi.fn((_: { id: string }): void => {});
+    const Page = ({ can }: { can: boolean }) => {
+      const go = action({ description: 'Go', input: z.object({ id: z.string() }), run });
+      const buttons = usePage('orders', {
+        shows: { can },
+        actions: { go: can ? go : undefined, ...(can ? { also: go } : {}) },
+      });
+      expectTypeOf(buttons.go).toEqualTypeOf<((input: { id: string }) => void) | undefined>();
+      expectTypeOf(buttons.also).toEqualTypeOf<((input: { id: string }) => void) | undefined>();
+      return <button type="button" onClick={() => buttons.go?.({ id: '1' })} />;
+    };
+    const { bridge, show } = await draw(<Page can={false} />);
+    one('button').click();
+    expect(run).not.toHaveBeenCalled();
+    show(<Page can />);
+    await eventually(() => expect(bridge.describe().actions).toHaveLength(4));
+    one('button').click();
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('gives an effect of a child the actions of the same render', async () => {
+    const said: number[] = [];
+    const Child = ({ count, say }: { count: number; say: () => void }) => {
+      useEffect(() => {
+        if (count > 0) say();
+      }, [count, say]);
+      return null;
+    };
+    const Page = ({ count }: { count: number }) => {
+      const { say } = usePage('orders', {
+        actions: { say: action({ description: 'Say', run: () => void said.push(count) }) },
+      });
+      return <Child count={count} say={say} />;
+    };
+    const { show } = await draw(<Page count={0} />);
+    show(<Page count={5} />);
+    await eventually(() => expect(said).toEqual([5]));
   });
 
   it('has a place for the actions of no page', async () => {

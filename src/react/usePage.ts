@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useInsertionEffect, useMemo, useRef } from 'react';
 import { type Action, APP } from '../core/define.js';
 import type { Contribution, PageHandle } from '../core/registrations.js';
 import { useBridge } from './BridgeProvider.js';
 
 /** The actions as functions for buttons: each takes what its action takes. */
 export type Buttons<Actions> = {
-  [Key in keyof Actions]: Actions[Key] extends Action<infer Input, infer Returned> | undefined
+  [Key in keyof Actions]: NonNullable<Actions[Key]> extends Action<infer Input, infer Returned>
     ? ((input: Input) => Returned) | (undefined extends Actions[Key] ? undefined : never)
     : never;
 };
@@ -25,8 +25,10 @@ export function usePage<Actions extends Record<string, Action | undefined> = NoA
   const bridge = useBridge();
   const latest = useRef<Contribution>(contribution);
   const handle = useRef<PageHandle | null>(null);
-  useEffect(() => {
+  useInsertionEffect(() => {
     latest.current = contribution;
+  });
+  useEffect(() => {
     handle.current?.update(contribution);
   });
   useEffect(() => {
@@ -42,11 +44,11 @@ export function usePage<Actions extends Record<string, Action | undefined> = NoA
   }, [bridge, id]);
   const names = Object.entries(contribution.actions ?? {})
     .flatMap(([name, action]) => (action ? [name] : []))
-    .join(' ');
+    .join('\n');
   return useMemo(() => {
     const press = (name: string) => (input: unknown) =>
       latest.current.actions?.[name]?.run(input, { signal: new AbortController().signal });
-    const keys = names === '' ? [] : names.split(' ');
+    const keys = names === '' ? [] : names.split('\n');
     return Object.fromEntries(keys.map((name) => [name, press(name)])) as Buttons<Actions>;
   }, [names]);
 }

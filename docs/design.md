@@ -1,6 +1,6 @@
 # The design for phase one
 
-Status: a draft from 2026-12-24, nothing is built yet. If something here looks wrong to you, please open an issue!
+Status: written on 2026-12-24, and built the way it says. Its not on npm yet. If something here looks wrong to you, please open an issue!
 
 ## Why
 
@@ -64,21 +64,21 @@ I didnt see the three views in any of them. This is from reading their docs and 
 
 ## How it works
 
-Names in the code are proposals.
+Names can still change before the first release.
 
 ### Describe the app once
 
 ```ts
 // app.ts: plain TypeScript, no React
-import { defineApp } from 'askorclick';
+import { defineApp, page } from 'askorclick';
 
 export const app = defineApp({
   pages: {
-    orders: {
+    orders: page({
       description: 'Every incoming order, newest first',
       input: z.object({ status: z.enum(['new', 'late']).optional() }),
       url: ({ status }) => (status ? `/orders?status=${status}` : '/orders'),
-    },
+    }),
   },
 });
 ```
@@ -159,7 +159,7 @@ const result = await bridge.run({ name, input });   // run what the model picked
 - **A call is finished** when `run` has settled and the page has redrawn, or after a short wait when nothing changed. So the next call sees what the last one did.
 - **Every `done` carries a fresh `describe()`,** because any action can bring up new ones.
 - **`openPage` is finished** when the page is there, or has redrawn if it was open already with another filter. After 5 seconds it fails and says so.
-- **An action has 30 seconds.** `run` gets an abort signal as its second argument, for work it can stop. After that the call fails, saying it may still finish, and the next one starts. Both times can be changed.
+- **An action has 30 seconds.** `run` gets an abort signal as its second argument, for work it can stop. After that the call fails, saying it may still finish, and the next one starts. All three times can be changed (`pageTimeout`, `actionTimeout` and `redrawTimeout`).
 - **An action never calls `bridge.run` itself.** It would wait for its own turn until the time is up. It calls the other function directly.
 
 `run` never throws. It always gives one of these back, as plain JSON the app can pass to the model:
@@ -173,6 +173,8 @@ const result = await bridge.run({ name, input });   // run what the model picked
 | `unknown` | No such action is available now, with the names that are |
 | `gone` | Its page closed before it was approved, and nothing ran |
 | `failed` | `run` threw or took too long. An error's own words are passed on only if the app threw the library's `ActionError`, so internals dont reach the model by accident |
+
+A result that comes after a tap also has the `id` of what waited, so the app knows which card it was.
 
 What `run` returns goes to the model, so it should return only what the model may see. A value that isnt JSON is left out and reported.
 
@@ -195,13 +197,15 @@ A button skips all this, because the tap is already the person's yes. Whats wait
 ```tsx
 const { view, setView, regionProps, switchProps, optionProps } = useViews();
 
-<div {...switchProps}>
+<div {...switchProps('View')}>
   <button {...optionProps('chat')}>Chat</button>
   <button {...optionProps('page')}>Page</button>
   <button {...optionProps('split')}>Split</button>
 </div>
-<aside {...regionProps('chat')}><MyChat /></aside>
-<main {...regionProps('page')}><Outlet /></main>
+<main>
+  <section aria-label="Chat" {...regionProps('chat')}><MyChat /></section>
+  <section aria-label="Page" {...regionProps('page')}><Outlet /></section>
+</main>
 ```
 
 | View | Page region | Chat region |
@@ -217,7 +221,7 @@ const { view, setView, regionProps, switchProps, optionProps } = useViews();
 - **On a narrow screen theres no Split.** It shows as Page and comes back when the screen is wide again. The app sets the width.
 - **The last view is remembered** in `localStorage`, or in anything with the same three methods, or not at all.
 - **With server rendering** the app passes the first view, from a cookie for example. The server cant know the screen's width, so the docs give the one CSS rule that makes Split look like Page on a phone until the scripts run.
-- **Accessibility is included.** The switch is a radio group with arrow keys, and when the region with the focus gets hidden, the focus moves to the one that shows. The app gives the labels.
+- **Accessibility is included.** The switch is a radio group with arrow keys, and when the region with the focus gets hidden, the focus moves to the one that shows. `switchProps` takes the label of the switch, so nobody forgets it. Both regions go inside one `<main>`, because a hidden `<main>` leaves a screen reader with no main part to go to.
 
 The views work without any actions, and the connection works without the views.
 

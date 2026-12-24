@@ -2,13 +2,17 @@ import { type Action, APP, type App, isName } from './define.js';
 import { type Json, readJson } from './json.js';
 import type { Report } from './problems.js';
 import { describeInput, type ObjectSchema } from './schema.js';
+import { after } from './time.js';
+
+/** Actions by name. One that is undefined is not there, like `can ? action(...) : undefined`. */
+export type Actions = Record<string, Action | undefined>;
 
 /** What a component says about its page: what it shows, and what can be done there. */
 export type Contribution = {
   /** What is on the screen, as plain values. Ids and short names, not long texts. */
   shows?: Record<string, unknown> | undefined;
   /** What can be done there, by name. */
-  actions?: Record<string, Action> | undefined;
+  actions?: Actions | undefined;
 };
 
 /** A component's place on its page, until it closes. */
@@ -41,14 +45,23 @@ const LONGEST_NAME = 64;
 /** How much a page can show before the developer hears it is a lot, in characters. */
 const BIG = 4096;
 
+/** One value of what a page shows. A getter that throws gives something that is not JSON. */
+function shownValue(shows: Record<string, unknown>, key: string): unknown {
+  try {
+    return shows[key];
+  } catch {
+    return Number.NaN;
+  }
+}
+
 /** Keeps what every component on the screen said, and answers from all of it together. */
 export function registrations(app: App, report: Report) {
   const all: Registration[] = [];
   const watching = new Set<() => void>();
-  let changes = 0;
+  const changes = new Map<string, number>();
 
-  function changed(): void {
-    changes += 1;
+  function changed(page: string): void {
+    changes.set(page, (changes.get(page) ?? 0) + 1);
     for (const heard of [...watching]) heard();
   }
 
@@ -63,18 +76,18 @@ export function registrations(app: App, report: Report) {
     }
     const registration: Registration = { page, now: contribution, open: true };
     all.push(registration);
-    changed();
+    changed(page);
     return {
       update: (next) => {
         if (!registration.open) return;
         registration.now = next;
-        changed();
+        changed(page);
       },
       close: () => {
         if (!registration.open) return;
         registration.open = false;
         all.splice(all.indexOf(registration), 1);
-        changed();
+        changed(page);
       },
     };
   }
@@ -85,7 +98,17 @@ export function registrations(app: App, report: Report) {
     for (const registration of all) {
       const { page } = registration;
       for (const [key, action] of Object.entries(registration.now.actions ?? {})) {
+        if (!action) continue;
         const name = `${page}_${key}`;
+        if (typeof action.run !== 'function') {
+          report({
+            code: 'bad-action',
+            page,
+            name: key,
+            message: `"${key}" on "${page}" is not an action. Make it with action({ description, run }).`,
+          });
+          continue;
+        }
         if (!isName(key) || name.length > LONGEST_NAME) {
           report({
             code: 'bad-name',
@@ -125,7 +148,9 @@ export function registrations(app: App, report: Report) {
     const shows: { [key: string]: Json } = {};
     for (const registration of all) {
       if (registration.page !== page) continue;
-      for (const [key, value] of Object.entries(registration.now.shows ?? {})) {
+      const said = registration.now.shows ?? {};
+      for (const key of Object.keys(said)) {
+        const value = shownValue(said, key);
         if (value === undefined) continue;
         if (Object.hasOwn(shows, key)) {
           report({
@@ -175,14 +200,14 @@ export function registrations(app: App, report: Report) {
     if (until()) return Promise.resolve(true);
     return new Promise((resolve) => {
       const finish = (happened: boolean) => {
-        clearTimeout(timer);
+        stop();
         watching.delete(ask);
         resolve(happened);
       };
       const ask = () => {
         if (until()) finish(true);
       };
-      const timer = setTimeout(() => finish(false), ms);
+      const stop = after(ms, () => finish(false));
       watching.add(ask);
     });
   }
@@ -193,8 +218,11 @@ export function registrations(app: App, report: Report) {
     isOpen,
     openPages,
     waitFor,
-    /** How many times anything changed, to tell whether something did since. */
-    changes: () => changes,
+    /** How many times a page changed, to tell whether it did since. For APP it is every page. */
+    changes: (page: string) =>
+      page === APP
+        ? [...changes.values()].reduce((sum, count) => sum + count, 0)
+        : (changes.get(page) ?? 0),
     /** Hears every change, for as long as the bridge lives. */
     onChange: (heard: () => void) => {
       watching.add(heard);
@@ -202,7 +230,8 @@ export function registrations(app: App, report: Report) {
   };
 }
 
-/** Whether an action is still on the page it was asked on. */
-export function stillThere({ registration, key }: Available): boolean {
-  return registration.open && Object.hasOwn(registration.now.actions ?? {}, key);
+/** The action as its component says it now, or null when it left or its component closed. */
+export function currentAction({ registration, key }: Available): Action | null {
+  const action = registration.open ? registration.now.actions?.[key] : undefined;
+  return typeof action?.run === 'function' ? action : null;
 }

@@ -1,7 +1,10 @@
+import { callAll } from './store.js';
+
 /** What went wrong, for code that wants to tell problems apart. */
 export type ProblemCode =
   | 'unknown-page'
   | 'bad-name'
+  | 'bad-action'
   | 'duplicate-action'
   | 'duplicate-shows'
   | 'bad-schema'
@@ -40,7 +43,7 @@ export function problemReporter(onProblem: ((problem: Problem) => void) | undefi
     if (told.has(key)) return;
     told.add(key);
     if (inDevelopment()) console.warn(`askorclick: ${problem.message}`);
-    onProblem?.(problem);
+    if (onProblem) callAll([onProblem], problem);
   };
 }
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { type Action, action } from '../../src/core/index.js';
+import { type Action, action, type Bridge } from '../../src/core/index.js';
 import { setUp } from './kit.js';
 
 beforeEach(() => {
@@ -27,6 +27,9 @@ function withCancel(confirm: Action['confirm'] = true) {
   return { ...kit, cancelled, actions, page: kit.bridge.page('orders', { actions }) };
 }
 
+/** The id of the last card. */
+const card = (bridge: Bridge) => bridge.waiting.get().at(-1)?.id ?? '';
+
 const CANCEL = { name: 'orders_cancel', input: { id: '7' } };
 
 describe('asking first', () => {
@@ -36,13 +39,13 @@ describe('asking first', () => {
       bridge.run(CANCEL),
       bridge.run({ name: 'orders_look' }),
     ]);
-    expect(asked).toEqual({ status: 'waiting', name: 'orders_cancel', id: '1' });
+    expect(asked).toEqual({ status: 'waiting', name: 'orders_cancel', id: expect.any(String) });
     expect(looked.status).toBe('done');
     expect(cancelled).toEqual([]);
     expect(results.map(({ status }) => status)).toEqual(['done']);
     expect(bridge.waiting.get()).toEqual([
       {
-        id: '1',
+        id: expect.any(String),
         name: 'orders_cancel',
         page: 'orders',
         action: 'cancel',
@@ -55,12 +58,17 @@ describe('asking first', () => {
   it('runs once when approved, however many times it is tapped', async () => {
     const { bridge, cancelled, results } = withCancel();
     await bridge.run(CANCEL);
+    const asked = card(bridge);
     const [first, second] = await Promise.all([
-      bridge.waiting.approve('1'),
-      bridge.waiting.approve('1'),
+      bridge.waiting.approve(asked),
+      bridge.waiting.approve(asked),
     ]);
-    const later = await bridge.waiting.decline('1');
-    expect(first).toMatchObject({ status: 'done', name: 'orders_cancel', id: '1' });
+    const later = await bridge.waiting.decline(asked);
+    expect(first).toMatchObject({
+      status: 'done',
+      name: 'orders_cancel',
+      id: expect.any(String),
+    });
     expect(second).toBe(first);
     expect(later).toBe(first);
     expect(cancelled).toEqual(['7']);
@@ -71,12 +79,13 @@ describe('asking first', () => {
   it('does nothing when declined, and approving after that does nothing either', async () => {
     const { bridge, cancelled } = withCancel();
     await bridge.run(CANCEL);
-    expect(await bridge.waiting.decline('1')).toEqual({
+    const asked = card(bridge);
+    expect(await bridge.waiting.decline(asked)).toEqual({
       status: 'declined',
       name: 'orders_cancel',
-      id: '1',
+      id: expect.any(String),
     });
-    expect((await bridge.waiting.approve('1')).status).toBe('declined');
+    expect((await bridge.waiting.approve(asked)).status).toBe('declined');
     expect(cancelled).toEqual([]);
   });
 
@@ -94,8 +103,9 @@ describe('asking first', () => {
     });
     const page = bridge.page('orders', draw('2104'));
     await bridge.run({ name: 'orders_cancelSelected' });
+    const asked = card(bridge);
     page.update(draw('9999'));
-    await bridge.waiting.approve('1');
+    await bridge.waiting.approve(asked);
     expect(cancelled).toEqual(['2104']);
   });
 
@@ -103,17 +113,19 @@ describe('asking first', () => {
     const { bridge, page, cancelled, results, actions } = withCancel();
     await bridge.run(CANCEL);
     await bridge.run(CANCEL);
+    const asked = card(bridge);
     page.update({ actions: { look: actions.look } });
     expect(bridge.waiting.get()).toEqual([]);
     page.update({ actions });
-    expect(await bridge.waiting.approve('1')).toEqual({
+    expect(await bridge.waiting.approve(asked)).toEqual({
       status: 'gone',
       name: 'orders_cancel',
-      id: '1',
+      id: expect.any(String),
     });
     await bridge.run(CANCEL);
+    const last = card(bridge);
     page.close();
-    expect((await bridge.waiting.approve('3')).status).toBe('gone');
+    expect((await bridge.waiting.approve(last)).status).toBe('gone');
     expect(cancelled).toEqual([]);
     expect(results.map(({ status }) => status)).toEqual(['gone', 'gone', 'gone']);
   });
@@ -121,8 +133,9 @@ describe('asking first', () => {
   it('says gone when the page closes after the tap and before its turn', async () => {
     const { bridge, page, cancelled } = withCancel();
     await bridge.run(CANCEL);
+    const asked = card(bridge);
     const slow = bridge.run({ name: 'orders_look' });
-    const approved = bridge.waiting.approve('1');
+    const approved = bridge.waiting.approve(asked);
     page.close();
     await slow;
     expect((await approved).status).toBe('gone');

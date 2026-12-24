@@ -2,15 +2,24 @@ import { type Action, ActionError, APP, type App, type Page } from './define.js'
 import { type Json, readJson } from './json.js';
 import { type Problem, problemReporter } from './problems.js';
 import {
+  type Actions,
   type Available,
   type Contribution,
+  currentAction,
   type OpenPage,
   type PageHandle,
   registrations,
-  stillThere,
 } from './registrations.js';
-import { checkInput, describeInput, type InputIssue, type ObjectSchema } from './schema.js';
+import {
+  type Checked,
+  checkInput,
+  describeInput,
+  type InputIssue,
+  type InputSchema,
+  type ObjectSchema,
+} from './schema.js';
 import { callAll, type Readable, store } from './store.js';
+import { LATE, within } from './time.js';
 import {
   createViews,
   isView,
@@ -99,7 +108,7 @@ export type Bridge = {
   /** Adds a component to its page. */
   page: (id: string, contribution: Contribution) => PageHandle;
   /** Adds actions that belong to no page. */
-  appActions: (actions: Record<string, Action>) => PageHandle;
+  appActions: (actions: Actions) => PageHandle;
   /** What waits for a tap. */
   waiting: Readable<readonly Waiting[]> & {
     approve: (id: string) => Promise<Result>;
@@ -124,15 +133,13 @@ const REDRAW = 100;
 /** The same for a page that was open already, which may load something for its new input. */
 const REOPEN = 1_000;
 
-/** A time limit that ran out. */
-const LATE = Symbol('late');
-
-/** Gives what the work gives, or LATE after `ms`. */
-function within<Value>(ms: number, work: Promise<Value>): Promise<Value | typeof LATE> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve(LATE), ms);
-    work.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
+/** A copy for the card, so nothing done to it reaches the action. */
+function copyOf(value: unknown): unknown {
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
 }
 
 /** Runs tasks one at a time, in the order they came. */
@@ -161,6 +168,8 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
   const decided = new Map<string, Promise<Result>>();
   const listeners = new Set<(result: Result) => void>();
   let asks = 0;
+  /** Starts every id, so an old card from before a reload never fits a new one. */
+  let batch = '';
 
   /** Tells the listeners how a call ended. One that waits for a tap has not ended. */
   function ended(result: Result): Result {
@@ -239,37 +248,46 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
     return { status: 'invalid', name, issues: [{ path, message }] };
   }
 
-  /** Runs one action, waits until the page has redrawn, and says how it went. */
+  /** Runs one action, waits until its page has redrawn, and says how it went. */
   async function perform(
-    name: string,
-    page: string,
-    key: string,
+    { name, page, key }: Available,
     action: Action,
     value: unknown,
   ): Promise<Result> {
     const stop = new AbortController();
+    let returned: unknown;
     try {
       const work = (async () => action.run(value, { signal: stop.signal }))();
-      const returned = await within(actionTimeout, work);
-      if (returned === LATE) {
-        stop.abort();
-        return failed(name, new ActionError('It is taking too long, and may still finish.'));
-      }
-      const before = pages.changes();
-      await pages.waitFor(() => pages.changes() > before, redrawTimeout);
-      if (returned === undefined) return { status: 'done', name, context: describe() };
-      const read = readJson(returned);
-      if (read.ok) return { status: 'done', name, value: read.value, context: describe() };
-      report({
-        code: 'not-json',
-        page,
-        name: `${key} returned`,
-        message: `What "${key}" on "${page}" returned is not plain JSON, so the chat does not get it.`,
-      });
-      return { status: 'done', name, context: describe() };
+      returned = await within(actionTimeout, work);
     } catch (error) {
       return failed(name, error);
     }
+    if (returned === LATE) {
+      stop.abort();
+      return failed(name, new ActionError('It is taking too long, and may still finish.'));
+    }
+    const before = pages.changes(page);
+    await pages.waitFor(() => pages.changes(page) > before, redrawTimeout);
+    if (returned === undefined) return { status: 'done', name, context: describe() };
+    const read = readJson(returned);
+    if (read.ok) return { status: 'done', name, value: read.value, context: describe() };
+    report({
+      code: 'not-json',
+      page,
+      name: `${key} returned`,
+      message: `What "${key}" on "${page}" returned is not plain JSON, so the chat does not get it.`,
+    });
+    return { status: 'done', name, context: describe() };
+  }
+
+  /** Checks an input in time, on a copy, so nobody can change it after the check. */
+  async function check(schema: InputSchema | undefined, input: unknown): Promise<Checked> {
+    const copy =
+      input === undefined ? { ok: true as const, value: undefined } : readJson(input);
+    if (!copy.ok) return { ok: false, issues: [{ path: '', message: 'It is not JSON.' }] };
+    const checked = await within(actionTimeout, checkInput(schema, copy.value));
+    if (checked === LATE) throw new ActionError('Checking the input is taking too long.');
+    return checked;
   }
 
   /** Opens a page the model asked for, and is done once the page is there. */
@@ -281,7 +299,7 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
       return invalid(name, 'page', `Use one of: ${ids.join(', ')}.`);
     }
     const page = app.pages[id] as Page;
-    const checked = await checkInput(page.input, pageInput);
+    const checked = await check(page.input, pageInput);
     if (!checked.ok) {
       const issues = checked.issues.map(({ path, message }) => ({
         path: path ? `input.${path}` : 'input',
@@ -289,20 +307,16 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
       }));
       return { status: 'invalid', name, issues };
     }
-    const wasOpen = pages.isOpen(id);
-    const before = pages.changes();
-    const went = await within(
-      pageTimeout,
-      (async () => options.navigate(page.url(checked.value)))(),
-    );
-    views.showPage();
-    if (went !== LATE) {
-      if (wasOpen) {
-        await pages.waitFor(() => pages.changes() > before, Math.min(REOPEN, pageTimeout));
-      }
-      if (await pages.waitFor(() => pages.isOpen(id), pageTimeout)) {
-        return { status: 'done', name, context: describe() };
-      }
+    const before = pages.isOpen(id) ? pages.changes(id) : null;
+    const going = (async () => options.navigate(page.url(checked.value)))();
+    const arriving =
+      before === null
+        ? pages.waitFor(() => pages.isOpen(id), pageTimeout)
+        : pages.waitFor(() => pages.changes(id) > before, Math.min(REOPEN, pageTimeout));
+    await Promise.race([arriving, going.then(() => arriving)]);
+    if (pages.isOpen(id)) {
+      views.showPage();
+      return { status: 'done', name, context: describe() };
     }
     return failed(name, new ActionError(`The page "${id}" did not open in time.`));
   }
@@ -317,7 +331,7 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
 
   /** Whether an action waits for a tap. When its own check breaks, it does. */
   function asksFirst(action: Action, value: unknown): boolean {
-    if (typeof action.confirm !== 'function') return action.confirm === true;
+    if (typeof action.confirm !== 'function') return Boolean(action.confirm);
     try {
       return action.confirm(value) !== false;
     } catch {
@@ -326,15 +340,14 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
   }
 
   /** Puts an action before the person, who approves it exactly as it is now. */
-  function ask(found: Available, value: unknown): Result {
+  function ask(found: Available, action: Action, value: unknown): Result {
+    batch ||= Math.random().toString(36).slice(2, 10);
     asks += 1;
-    const id = String(asks);
-    const { name, page, key, action } = found;
+    const id = `${batch}-${asks}`;
+    const { name, page, key } = found;
     asked.set(id, { found, action, value });
-    waiting.set([
-      ...waiting.get(),
-      { id, name, page, action: key, description: action.description, input: value },
-    ]);
+    const card = { id, name, page, action: key, description: action.description };
+    waiting.set([...waiting.get(), { ...card, input: copyOf(value) }]);
     return { status: 'waiting', name, id };
   }
 
@@ -345,11 +358,12 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
       if (name === 'showView' && options.showView !== false) return showView(call.input);
       const found = pages.available().get(name);
       if (!found) return unknown(name);
-      const checked = await checkInput(found.action.input, call.input);
+      const checked = await check(found.action.input, call.input);
       if (!checked.ok) return { status: 'invalid', name, issues: checked.issues };
-      if (!stillThere(found)) return unknown(name);
-      if (asksFirst(found.action, checked.value)) return ask(found, checked.value);
-      return await perform(name, found.page, found.key, found.action, checked.value);
+      const action = currentAction(found);
+      if (!action) return unknown(name);
+      if (asksFirst(action, checked.value)) return ask(found, action, checked.value);
+      return await perform(found, action, checked.value);
     } catch (error) {
       return failed(name, error);
     }
@@ -384,7 +398,7 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
 
   pages.onChange(() => {
     for (const [id, one] of [...asked]) {
-      if (!stillThere(one.found)) decide(id, async () => gone(id, one));
+      if (!currentAction(one.found)) decide(id, async () => gone(id, one));
     }
   });
 
@@ -400,9 +414,8 @@ export function createBridge(app: App, options: BridgeOptions): Bridge {
         decide(id, (one) =>
           enqueue(async () => {
             const { found, action, value } = one;
-            if (!stillThere(found)) return gone(id, one);
-            const result = await perform(found.name, found.page, found.key, action, value);
-            return { ...result, id } as Result;
+            if (!currentAction(found)) return gone(id, one);
+            return { ...(await perform(found, action, value)), id } as Result;
           }),
         ),
       decline: (id) =>

@@ -20,7 +20,7 @@ export {
 } from './define.js';
 export type { Json } from './json.js';
 export type { Problem, ProblemCode } from './problems.js';
-export type { Contribution, OpenPage, PageHandle } from './registrations.js';
+export type { Actions, Contribution, OpenPage, PageHandle } from './registrations.js';
 export type { InputIssue, InputSchema, ObjectSchema, OutputOf } from './schema.js';
 export type { Readable } from './store.js';
 export type {

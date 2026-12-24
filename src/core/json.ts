@@ -9,9 +9,19 @@ const NOT_JSON: JsonRead = { ok: false };
 /**
  * Reads a value as JSON without changing its meaning. A key holding undefined is left out,
  * as JSON.stringify does. A Date, a Map, a function, NaN or a loop is not JSON here, so
- * nothing turns into something else on its way to the model.
+ * nothing turns into something else on its way to the model. A value that throws while it is
+ * read is not JSON either.
  */
-export function readJson(value: unknown, inside: readonly object[] = []): JsonRead {
+export function readJson(value: unknown): JsonRead {
+  try {
+    return read(value, []);
+  } catch {
+    return NOT_JSON;
+  }
+}
+
+/** Reads a value inside of others, which it can not hold again. */
+function read(value: unknown, inside: readonly object[]): JsonRead {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return { ok: true, value };
   }
@@ -21,9 +31,9 @@ export function readJson(value: unknown, inside: readonly object[] = []): JsonRe
   if (Array.isArray(value)) {
     const list: Json[] = [];
     for (const item of value) {
-      const read = readJson(item, deeper);
-      if (!read.ok) return NOT_JSON;
-      list.push(read.value);
+      const one = read(item, deeper);
+      if (!one.ok) return NOT_JSON;
+      list.push(one.value);
     }
     return { ok: true, value: list };
   }
@@ -32,9 +42,9 @@ export function readJson(value: unknown, inside: readonly object[] = []): JsonRe
   const object: { [key: string]: Json } = {};
   for (const [key, item] of Object.entries(value)) {
     if (item === undefined) continue;
-    const read = readJson(item, deeper);
-    if (!read.ok) return NOT_JSON;
-    object[key] = read.value;
+    const one = read(item, deeper);
+    if (!one.ok) return NOT_JSON;
+    object[key] = one.value;
   }
   return { ok: true, value: object };
 }

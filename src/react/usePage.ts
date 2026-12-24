@@ -5,8 +5,8 @@ import { useBridge } from './BridgeProvider.js';
 
 /** The actions as functions for buttons: each takes what its action takes. */
 export type Buttons<Actions> = {
-  [Key in keyof Actions]: Actions[Key] extends Action<infer Input, infer Returned>
-    ? (input: Input) => Returned
+  [Key in keyof Actions]: Actions[Key] extends Action<infer Input, infer Returned> | undefined
+    ? ((input: Input) => Returned) | (undefined extends Actions[Key] ? undefined : never)
     : never;
 };
 
@@ -18,7 +18,7 @@ type NoActions = Record<never, never>;
  * and gives the actions back for its buttons. A button calls the action right away, with no
  * card in between, because the tap is already a yes.
  */
-export function usePage<Actions extends Record<string, Action> = NoActions>(
+export function usePage<Actions extends Record<string, Action | undefined> = NoActions>(
   id: string,
   contribution: { shows?: Record<string, unknown>; actions?: Actions },
 ): Buttons<Actions> {
@@ -40,7 +40,9 @@ export function usePage<Actions extends Record<string, Action> = NoActions>(
       added.close();
     };
   }, [bridge, id]);
-  const names = Object.keys(contribution.actions ?? {}).join(' ');
+  const names = Object.entries(contribution.actions ?? {})
+    .flatMap(([name, action]) => (action ? [name] : []))
+    .join(' ');
   return useMemo(() => {
     const press = (name: string) => (input: unknown) =>
       latest.current.actions?.[name]?.run(input, { signal: new AbortController().signal });
@@ -50,7 +52,7 @@ export function usePage<Actions extends Record<string, Action> = NoActions>(
 }
 
 /** Actions that belong to no page, like creating something from anywhere. */
-export function useAppActions<Actions extends Record<string, Action>>(
+export function useAppActions<Actions extends Record<string, Action | undefined>>(
   actions: Actions,
 ): Buttons<Actions> {
   return usePage(APP, { actions });

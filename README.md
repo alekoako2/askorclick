@@ -36,7 +36,7 @@ So this is a small frontend library that only does the connecting part. Your cha
 - **Three views:** the chat alone, the page alone, or both side by side. Phones, the keyboard, the focus and the last view are taken care of.
 - **No look at all.** No CSS, no icons, no words for people. You put the props on your own elements.
 
-The core is about 4.5 KB gzipped and the React side about 1.3 KB. Inputs work with Zod, ArkType and Valibot.
+The core is about 4.8 KB gzipped and the React side about 1.3 KB. Inputs work with Zod, ArkType and Valibot.
 
 ## See it
 

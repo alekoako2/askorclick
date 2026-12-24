@@ -122,9 +122,11 @@ function Margin() {
           </p>
         ))}
       </div>
-      {waiting.map(({ id, input }) => (
+      {waiting.map(({ id, description, input }) => (
         <section key={id} className="stamp" aria-label="Needs your OK">
-          <p>Cancel order {(input as { id: string }).id}?</p>
+          <p>
+            {description}: {(input as { id: string }).id}
+          </p>
           <button type="button" onClick={() => approve(id)}>
             Yes, do it
           </button>

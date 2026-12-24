@@ -119,6 +119,7 @@ const { openOrder } = usePage('orders', {
 - **It lasts as long as the component does.** When the page closes, its actions and what it showed go with it.
 - **More than one page can be open,** like a list with one order's page beside it. The chat gets all of them, and all their actions, because theyre all on the screen. Theres no "current" page to guess.
 - **Several components can add to one page.** A side panel calls `usePage` with the same id, and the library merges them. The same name twice is a mistake: the first one counts, the developer is told, and the second takes over if the first closes.
+- **An action can come and go.** `cancel: canCancel ? action({ ... }) : undefined` is fine, and its button is undefined too when its not there.
 - **Actions that belong to no page** go in `useAppActions`, in the layout, like creating an order from anywhere.
 
 ### In the chat
@@ -156,7 +157,7 @@ const result = await bridge.run({ name, input });   // run what the model picked
 
 **Calls run one at a time, in order.** So "open Orders, then open 2104" works when a model sends both at once: the second is looked up only when its turn comes.
 
-- **A call is finished** when `run` has settled and the page has redrawn, or after a short wait when nothing changed. So the next call sees what the last one did.
+- **A call is finished** when `run` has settled and its page has redrawn, or after a short wait (100 ms) when nothing changed. So the next call sees what the last one did. A page that reads from a store can redraw before the wait starts, and then a call takes those 100 ms, which only costs time.
 - **Every `done` carries a fresh `describe()`,** because any action can bring up new ones.
 - **`openPage` is finished** when the page is there, or has redrawn if it was open already with another filter. After 5 seconds it fails and says so.
 - **An action has 30 seconds.** `run` gets an abort signal as its second argument, for work it can stop. After that the call fails, saying it may still finish, and the next one starts. All three times can be changed (`pageTimeout`, `actionTimeout` and `redrawTimeout`).
@@ -183,7 +184,7 @@ What `run` returns goes to the model, so it should return only what the model ma
 An action with `confirm: true`, or a function of its input that says true, doesnt run when the chat asks for it. If that function throws, it asks.
 
 1. `run` answers `waiting` at once, and the calls behind it go on. It isnt a promise left hanging in the tab.
-2. The app draws its own card from `useWaiting()`, which lists whats waiting with its exact, checked input.
+2. The app draws its own card from `useWaiting()`, which lists whats waiting with its exact, checked input. The card gets a copy, so nothing done to it reaches the action. Ids are never used twice, so an old card from before a reload can not approve something new.
 3. The person's tap calls `approve(id)` or `decline(id)`, which gives the final result. Each works once. An approved action joins the same line as other calls, and the app can listen for every final result to tell the model.
 
 **What an approval covers:** that action, with the input that was shown, using the function as it was when the chat asked. So if the person selects another order before tapping, the approval doesnt move to it. If the action has left the page, the answer is `gone`. The docs also say that a confirmed action takes what it acts on as input, so the card can show it.
@@ -219,7 +220,7 @@ const { view, setView, regionProps, switchProps, optionProps } = useViews();
 - **A page thats mounted but hidden,** in the Chat view, still counts as open, so the chat can go on working with it.
 - **Opening a page from the chat** shows it in Page or Split, whichever was used last, and in Split the first time.
 - **On a narrow screen theres no Split.** It shows as Page and comes back when the screen is wide again. The app sets the width.
-- **The last view is remembered** in `localStorage`, or in anything with the same three methods, or not at all.
+- **The last view is remembered** in `localStorage`, or in anything with the same three methods, or not at all. Two apps on one address need a `storageKey` each.
 - **With server rendering** the app passes the first view, from a cookie for example. The server cant know the screen's width, so the docs give the one CSS rule that makes Split look like Page on a phone until the scripts run.
 - **Accessibility is included.** The switch is a radio group with arrow keys, and when the region with the focus gets hidden, the focus moves to the one that shows. `switchProps` takes the label of the switch, so nobody forgets it. Both regions go inside one `<main>`, because a hidden `<main>` leaves a screen reader with no main part to go to.
 
@@ -242,7 +243,7 @@ It supports React 18 and 19, with server rendering. The React side only connects
 
 ### Telling the developer
 
-Nothing goes missing quietly. In development these reach the console, and `onProblem` always gets them: a page that isnt in `pages`, a name used twice, a schema that cant be described, something in `shows` or a result that isnt JSON, and `shows` over 4 KB. One bad action is left out and reported. The rest of the page still reaches the chat.
+Nothing goes missing quietly. In development these reach the console, and `onProblem` always gets them: a page that isnt in `pages`, something that isnt an action, a name used twice or too long, a schema that cant be described, something in `shows` or a result that isnt JSON, and `shows` over 4 KB. One bad action is left out and reported. The rest of the page still reaches the chat.
 
 ### What the docs must say about safety
 

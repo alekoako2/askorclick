@@ -98,10 +98,10 @@ function Plants() {
 
 function Cards() {
   const { waiting, approve, decline } = useWaiting();
-  return waiting.map(({ id, input }) => (
+  return waiting.map(({ id, description, input }) => (
     <section key={id} className="ask" aria-label="Needs your OK">
       <p>
-        Cancel order <strong>{(input as { id: string }).id}</strong>?
+        {description}: <strong>{(input as { id: string }).id}</strong>
       </p>
       <div className="row">
         <button type="button" className="sun" onClick={() => approve(id)}>

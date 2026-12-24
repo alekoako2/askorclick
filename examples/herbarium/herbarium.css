@@ -1,0 +1,359 @@
+:root {
+  --sheet: #f4f1f9;
+  --desk: #d9d2e6;
+  --plum: #3d1f4d;
+  --faded: #6a5277;
+  --stem: #2f5521;
+  --berry: #a3195b;
+  font:
+    400 1.0625rem / 1.55 "Literata Variable",
+    Georgia,
+    serif;
+  color: var(--plum);
+  background: var(--desk);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--plum);
+  padding: 0.35rem 0.8rem;
+}
+
+button:hover {
+  background: var(--plum);
+  color: var(--sheet);
+}
+
+.link {
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  color: var(--stem);
+}
+
+.link:hover {
+  background: none;
+  color: var(--berry);
+}
+
+:focus-visible {
+  outline: 2px solid var(--berry);
+  outline-offset: 3px;
+}
+
+section:focus-visible {
+  outline: none;
+}
+
+.book {
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+}
+
+.pair {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pair:has(.margin[data-shape="strip"]) {
+  flex-direction: column;
+}
+
+.spine {
+  padding: 2.5rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.spine h1 {
+  font-size: 1.35rem;
+  font-weight: 500;
+  margin-bottom: 1.5rem;
+}
+
+.spine a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.spine a[aria-current] {
+  font-style: italic;
+  color: var(--berry);
+}
+
+.views {
+  margin-top: auto;
+  display: grid;
+  justify-items: start;
+}
+
+.views button {
+  border: 0;
+  padding: 0.2rem 0;
+}
+
+.views button:hover {
+  background: none;
+  color: var(--berry);
+}
+
+.views button::before {
+  content: "";
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.6em;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.views button[aria-checked="true"]::before {
+  background: currentColor;
+}
+
+.sheet {
+  flex: 1;
+  min-width: 0;
+  background: var(--sheet);
+  overflow: auto;
+  padding: 2.5rem clamp(1.25rem, 5vw, 4rem);
+}
+
+.sheet h2 {
+  font-size: 2.1rem;
+  font-weight: 400;
+  line-height: 1.2;
+  margin-bottom: 1.25rem;
+}
+
+.which select {
+  border: 0;
+  border-bottom: 1px solid var(--plum);
+  background: none;
+  font-style: italic;
+  padding: 0.2rem 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 1.25rem;
+}
+
+th {
+  text-align: left;
+  font-weight: 400;
+  font-style: italic;
+  color: var(--faded);
+}
+
+th,
+td {
+  padding: 0.55rem 0.75rem 0.55rem 0;
+  border-bottom: 1px solid var(--desk);
+  vertical-align: baseline;
+}
+
+tr[data-status="late"] td:last-child {
+  color: var(--berry);
+}
+
+tr[data-status="cancelled"] td:nth-child(-n + 3) {
+  text-decoration: line-through;
+}
+
+tr[data-open] {
+  background: color-mix(in oklab, var(--sheet), var(--desk) 45%);
+}
+
+.label {
+  margin-top: 2rem;
+  max-width: 24rem;
+  background: #fff;
+  border: 1px solid var(--faded);
+  padding: 1.25rem 1.5rem;
+}
+
+.label h3 {
+  font-weight: 500;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.specimens {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.specimens dt {
+  font-size: 1.25rem;
+}
+
+.specimens i {
+  color: var(--faded);
+  font-size: 1rem;
+  margin-left: 0.4rem;
+}
+
+.margin {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 2.5rem 1.5rem 1.5rem;
+  min-height: 0;
+}
+
+.margin[data-shape="side"] {
+  width: 20rem;
+}
+
+.margin[data-shape="full"] {
+  flex: 1;
+  background: var(--sheet);
+  padding-inline: max(1.5rem, calc(50% - 18rem));
+}
+
+.margin[data-shape="strip"] {
+  padding: 0.9rem clamp(1.25rem, 5vw, 4rem);
+}
+
+.margin[data-shape="strip"] .notes p:not(:last-child),
+.margin[data-shape="strip"] .try {
+  display: none;
+}
+
+.margin[data-shape="strip"] .notes {
+  flex: none;
+}
+
+.notes {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 0.7rem;
+}
+
+.notes .person {
+  font-style: italic;
+  color: var(--berry);
+}
+
+.stamp {
+  border: 2px solid var(--berry);
+  padding: 0.9rem 1rem;
+}
+
+.stamp p {
+  margin-bottom: 0.6rem;
+}
+
+.stamp button + button {
+  margin-left: 0.5rem;
+}
+
+.margin form {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.margin input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid var(--plum);
+  background: none;
+  padding: 0.35rem 0;
+}
+
+.margin input::placeholder {
+  color: var(--faded);
+}
+
+.try {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  color: var(--faded);
+}
+
+@media (max-width: 767px) {
+  .book {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .spine {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 1rem;
+    padding: 0.9rem 1.25rem;
+  }
+
+  .spine h1 {
+    margin: 0;
+    width: 100%;
+  }
+
+  .views {
+    margin: 0 0 0 auto;
+    display: flex;
+    gap: 0.9rem;
+  }
+
+  .pair {
+    flex: 1;
+  }
+
+  .sheet,
+  .margin[data-shape="full"] {
+    min-height: 0;
+    width: auto;
+    padding: 1.25rem;
+  }
+
+  th:nth-child(3),
+  td:nth-child(3) {
+    display: none;
+  }
+
+  .margin[data-view="split"] {
+    display: none;
+  }
+}

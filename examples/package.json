@@ -8,6 +8,8 @@
     "types": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/literata": "^5.3.1",
     "askorclick": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
